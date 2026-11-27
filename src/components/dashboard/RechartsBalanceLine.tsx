@@ -13,7 +13,9 @@ export interface BalancePoint {
   date: string;
   fullDate: string;
   balance: number;
-  flow: number; // Fluxo diário
+  flow: number;
+  flowType?: 'income' | 'expense' | 'month';
+  isForecast?: boolean;
 }
 
 interface RechartsBalanceLineProps {
@@ -41,6 +43,17 @@ export const RechartsBalanceLine: React.FC<RechartsBalanceLineProps> = ({
   const padding = (maxBalance - minBalance) * 0.05 || Math.max(Math.abs(maxBalance) * 0.05, 1);
   const minVal = minBalance - padding;
   const maxVal = maxBalance + padding;
+  const dateTickIndexes = data.reduce<number[]>((indexes, point, index) => {
+    if (index === 0 || point.date !== data[index - 1].date) indexes.push(index);
+    return indexes;
+  }, []);
+  const tickIndexes = dateTickIndexes.length <= 3
+    ? dateTickIndexes
+    : [
+      dateTickIndexes[0],
+      dateTickIndexes[Math.floor((dateTickIndexes.length - 1) / 2)],
+      dateTickIndexes[dateTickIndexes.length - 1],
+    ];
 
   return (
     <div className="w-full h-[120px] relative select-none">
@@ -79,7 +92,7 @@ export const RechartsBalanceLine: React.FC<RechartsBalanceLineProps> = ({
 
           <XAxis
             dataKey="date"
-            ticks={data.length > 2 ? [data[0].date, data[data.length - 2].date, data[data.length - 1].date] : undefined}
+            ticks={tickIndexes.map((index) => data[index].date)}
             axisLine={false}
             tickLine={false}
             tick={{ fill: 'rgba(255, 255, 255, 0.75)', fontSize: 10, fontWeight: 500 }}
@@ -102,12 +115,22 @@ export const RechartsBalanceLine: React.FC<RechartsBalanceLineProps> = ({
                     <div className="text-[10px] text-blue-200 font-medium mb-0.5">
                       {item.fullDate}
                     </div>
+                    <div className="text-[10px] text-blue-100 font-medium">
+                      Saldo acumulado
+                    </div>
                     <div className="font-extrabold text-sm tracking-tight text-white tabular-nums">
                       {privacyMode ? '••••••••' : formatCurrency(item.balance)}
                     </div>
                     {item.flow !== 0 && (
-                      <div className="text-[10px] text-emerald-300 font-semibold mt-0.5 flex items-center gap-1">
-                        <span>{item.flow > 0 ? '+' : ''}{privacyMode ? '•••' : formatCurrency(item.flow)} no dia</span>
+                      <div className={`text-[10px] font-semibold mt-0.5 flex items-center gap-1 ${item.flow > 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                        <span>
+                          {item.flowType === 'income'
+                            ? item.isForecast ? 'Receita prevista' : 'Receita'
+                            : item.flowType === 'expense'
+                              ? item.isForecast ? 'Despesa prevista' : 'Despesa'
+                              : item.isForecast ? 'Movimento previsto no mês' : 'Movimento líquido do mês'}
+                          : {item.flow > 0 ? '+' : ''}{privacyMode ? '•••' : formatCurrency(item.flow)}
+                        </span>
                       </div>
                     )}
                   </div>

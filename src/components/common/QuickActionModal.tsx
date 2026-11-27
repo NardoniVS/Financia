@@ -37,6 +37,13 @@ const incomeCategories: CategoryType[] = [
 const expensePaymentMethods = ['Conta Corrente', 'Cartão de Débito', 'Cartão de Crédito', 'Dinheiro em Espécie'];
 const incomePaymentMethods = ['Pix', 'Transferência bancária', 'Carteira digital', 'Dinheiro em Espécie'];
 
+const getTodayDateValue = () => {
+  const today = new Date();
+  const month = String(today.getMonth() + 1).padStart(2, '0');
+  const day = String(today.getDate()).padStart(2, '0');
+  return `${today.getFullYear()}-${month}-${day}`;
+};
+
 const parseAmount = (value: string) => {
   const normalized = value.includes(',')
     ? value.replace(/\./g, '').replace(',', '.')
@@ -73,6 +80,7 @@ export const QuickActionModal: React.FC = () => {
   const [activeForm, setActiveForm] = useState<'menu' | 'expense' | 'income'>('menu');
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
+  const [date, setDate] = useState(getTodayDateValue);
   const [category, setCategory] = useState<CategoryType>('Alimentação');
   const [newCategory, setNewCategory] = useState('');
   const [isCategoryMenuOpen, setIsCategoryMenuOpen] = useState(false);
@@ -85,6 +93,7 @@ export const QuickActionModal: React.FC = () => {
     setActiveForm('menu');
     setTitle('');
     setAmount('');
+    setDate(getTodayDateValue());
     setNewCategory('');
     setIsCategoryMenuOpen(false);
     setIsPaymentMenuOpen(false);
@@ -103,7 +112,7 @@ export const QuickActionModal: React.FC = () => {
   const handleSubmitTransaction = (e: React.FormEvent) => {
     e.preventDefault();
     const val = parseAmount(amount);
-    if (isNaN(val) || val <= 0) return;
+    if (isNaN(val) || val <= 0 || !date) return;
 
     const isExpense = activeForm === 'expense';
 
@@ -112,7 +121,7 @@ export const QuickActionModal: React.FC = () => {
       subtitle: `Registro manual via TudoOk`,
       category,
       amount: isExpense ? -val : val,
-      date: new Date().toISOString(),
+      date: new Date(`${date}T12:00:00`).toISOString(),
       type: isExpense ? 'expense' : 'income',
       paymentMethod,
       status: 'completed',
@@ -248,6 +257,20 @@ export const QuickActionModal: React.FC = () => {
                 }}
                 placeholder="0,00"
                 className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-base font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1" htmlFor="transaction-date">
+                Data do lançamento
+              </label>
+              <input
+                id="transaction-date"
+                type="date"
+                required
+                value={date}
+                onChange={(event) => setDate(event.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-base font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 sm:text-xs"
               />
             </div>
 

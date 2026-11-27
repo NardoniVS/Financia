@@ -174,6 +174,9 @@ export const supabaseService = {
   async addTransaction(userId: string, transaction: Transaction): Promise<void> {
     await upsertRows('transactions', userId, [transaction as unknown as Record<string, unknown>]);
   },
+  async updateTransaction(userId: string, transaction: Transaction): Promise<void> {
+    await upsertRows('transactions', userId, [transaction as unknown as Record<string, unknown>]);
+  },
   async deleteTransaction(userId: string, transactionId: string): Promise<void> {
     const { error } = await getSupabase()
       .from('transactions')

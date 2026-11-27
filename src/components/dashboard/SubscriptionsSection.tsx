@@ -3,6 +3,7 @@ import { Bell, Calendar, CheckCircle, CreditCard, Plus, Trash2, X } from 'lucide
 import { useFinology } from '../../context/FinologyContext';
 import { formatCurrency, formatDateShort } from '../../utils/formatters';
 import { disableWebPushNotifications, enableWebPushNotifications, hasActiveWebPushSubscription, webPushSupported } from '../../services/webPushService';
+import { getSubscriptionPaymentForMonth } from '../../utils/subscriptions';
 
 const categories = ['Moradia', 'Serviços & Assinaturas', 'Educação', 'Saúde', 'Lazer & Compras', 'Outros'];
 
@@ -17,7 +18,7 @@ const getDefaultBillingDate = () => {
 };
 
 export const SubscriptionsSection: React.FC = () => {
-  const { subscriptions, addSubscription, deleteSubscription, paySubscription, privacyMode } = useFinology();
+  const { subscriptions, transactions, addSubscription, deleteSubscription, paySubscription, privacyMode } = useFinology();
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [serviceName, setServiceName] = useState('');
   const [category, setCategory] = useState(categories[0]);
@@ -27,6 +28,17 @@ export const SubscriptionsSection: React.FC = () => {
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushLoading, setPushLoading] = useState(false);
   const [pushMessage, setPushMessage] = useState('');
+  const now = new Date();
+  const paidSubscriptionsThisMonth = new Set(
+    subscriptions
+      .filter((subscription) => getSubscriptionPaymentForMonth(
+        transactions,
+        subscription.serviceName,
+        now.getFullYear(),
+        now.getMonth()
+      ))
+      .map((subscription) => subscription.id)
+  );
 
   useEffect(() => {
     let active = true;
@@ -164,7 +176,7 @@ export const SubscriptionsSection: React.FC = () => {
                   </div>
                 </div>
 
-                {subscription.isPaidThisMonth ? (
+                {paidSubscriptionsThisMonth.has(subscription.id) ? (
                   <div className="flex min-h-10 items-center justify-center gap-1 rounded-xl bg-emerald-50 py-1.5 text-xs font-semibold text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-400">
                     <CheckCircle className="h-3.5 w-3.5" />
                     <span>Liquidado neste ciclo</span>

@@ -2,6 +2,10 @@
  * Formatadores utilitários para TudoOk (padrão pt-BR)
  */
 
+const parseDate = (dateString: string): Date => /^\d{4}-\d{2}-\d{2}$/.test(dateString)
+  ? new Date(`${dateString}T00:00:00`)
+  : new Date(dateString);
+
 export const formatCurrency = (value: number, includeSign: boolean = false): string => {
   const formatted = new Intl.NumberFormat('pt-BR', {
     style: 'currency',
@@ -23,7 +27,7 @@ export const formatPercent = (value: number, includeSign: boolean = true): strin
 
 export const formatDate = (dateString: string): string => {
   try {
-    const date = new Date(dateString);
+    const date = parseDate(dateString);
     return new Intl.DateTimeFormat('pt-BR', {
       day: '2-digit',
       month: '2-digit',
@@ -36,7 +40,7 @@ export const formatDate = (dateString: string): string => {
 
 export const formatDateShort = (dateString: string): string => {
   try {
-    const date = new Date(dateString);
+    const date = parseDate(dateString);
     return new Intl.DateTimeFormat('pt-BR', {
       day: '2-digit',
       month: 'short',

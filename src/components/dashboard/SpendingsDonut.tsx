@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { CalendarDays } from 'lucide-react';
 import { useFinology } from '../../context/FinologyContext';
 import { formatCurrency } from '../../utils/formatters';
 
@@ -31,12 +32,27 @@ const getCategoryColor = (category: string) => {
   return `hsl(${hash % 360}, 72%, 62%)`;
 };
 
+const getCurrentMonthValue = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+};
+
 export const SpendingsDonut: React.FC = () => {
   const { transactions, privacyMode } = useFinology();
   const [hoveredCategory, setHoveredCategory] = useState<string | null>(null);
+  const [selectedMonthValue, setSelectedMonthValue] = useState(getCurrentMonthValue);
+  const [year, month] = selectedMonthValue.split('-').map(Number);
+  const selectedMonth = new Date(year, month - 1, 1);
+  const nextMonth = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth() + 1, 1);
+  const monthLabel = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(selectedMonth);
 
-  // Group expenses by category
-  const expenseTransactions = transactions.filter(t => t.type === 'expense');
+  const expenseTransactions = transactions.filter((transaction) => {
+    if (transaction.type !== 'expense') return false;
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(transaction.date)
+      ? new Date(`${transaction.date}T00:00:00`)
+      : new Date(transaction.date);
+    return Number.isFinite(date.getTime()) && date >= selectedMonth && date < nextMonth;
+  });
   const totalExpense = expenseTransactions.reduce((acc, t) => acc + Math.abs(t.amount), 0);
 
   const categoryTotals = new Map<string, number>();
@@ -65,14 +81,28 @@ export const SpendingsDonut: React.FC = () => {
 
   return (
     <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 shadow-sm border border-slate-100 dark:border-slate-800">
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
         <div>
           <h2 className="text-base font-bold text-slate-900 dark:text-white">
             Gastos por Categoria
           </h2>
           <span className="text-xs text-slate-400 dark:text-slate-500">
-            Distribuição dos gastos da conta
+            Gastos de {monthLabel}
           </span>
+        </div>
+        <div className="relative h-11 w-11 shrink-0 rounded-xl bg-slate-100 text-slate-600 focus-within:ring-2 focus-within:ring-blue-500 dark:bg-slate-800 dark:text-slate-300">
+          <CalendarDays aria-hidden="true" className="absolute inset-0 m-auto h-5 w-5" />
+          <input
+            type="month"
+            aria-label="Selecionar mês de gastos por categoria"
+            value={selectedMonthValue}
+            onChange={(event) => {
+              if (!/^\d{4}-\d{2}$/.test(event.target.value)) return;
+              setSelectedMonthValue(event.target.value);
+              setHoveredCategory(null);
+            }}
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+          />
         </div>
       </div>
 
@@ -140,6 +170,11 @@ export const SpendingsDonut: React.FC = () => {
 
         {/* Legend / Breakdown List */}
         <div className="min-w-0 flex-1 w-full space-y-2">
+          {categories.length === 0 && (
+            <p className="py-4 text-center text-xs text-slate-400 dark:text-slate-500">
+              Nenhuma despesa neste mês.
+            </p>
+          )}
           {categories.map((cat) => (
             <div
               key={cat.category}

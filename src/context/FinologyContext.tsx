@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useMemo } from '
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import { getAuthRedirectUrl, getSupabase, supabase } from '../lib/supabase';
 import { supabaseService } from '../services/supabaseService';
+import { getSubscriptionPaymentForMonth } from '../utils/subscriptions';
 import {
   Transaction,
   BankCard,
@@ -65,6 +66,7 @@ interface FinologyContextType {
   // Transactions
   transactions: Transaction[];
   addTransaction: (tx: Omit<Transaction, 'id'>) => void;
+  updateTransaction: (tx: Transaction) => Promise<void>;
   deleteTransaction: (id: string) => void;
 
   // Cards & Accounts
@@ -282,10 +284,13 @@ export const FinologyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   useEffect(() => {
     const today = getCalendarDayNumber(todayDateKey);
+    const [currentYear, currentMonth] = todayDateKey.split('-').map(Number);
     setNotifications((current) => {
       const existingById = new Map(current.map((notification) => [notification.id, notification]));
       const reminders = subscriptions
-        .filter((item) => item.status === 'active' && !item.isPaidThisMonth && getCalendarDayNumber(item.nextBillingDate) - today === 1)
+        .filter((item) => item.status === 'active'
+          && !getSubscriptionPaymentForMonth(transactions, item.serviceName, currentYear, currentMonth - 1)
+          && getCalendarDayNumber(item.nextBillingDate) - today === 1)
         .map((item): NotificationItem => {
           const id = `subscription-due-${item.id}-${item.nextBillingDate}`;
           return existingById.get(id) ?? {
@@ -299,7 +304,7 @@ export const FinologyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         });
       return [...reminders, ...current.filter((notification) => notification.type !== 'subscription')];
     });
-  }, [subscriptions, todayDateKey]);
+  }, [subscriptions, todayDateKey, transactions]);
 
   // Listen to Supabase Auth state.
   useEffect(() => {
@@ -625,6 +630,54 @@ export const FinologyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
+  const updateTransaction = async (updatedTransaction: Transaction) => {
+    const previousTransaction = transactions.find((transaction) => transaction.id === updatedTransaction.id);
+    if (!previousTransaction) throw new Error('Este lançamento não foi encontrado.');
+
+    const getBalanceImpact = (transaction: Transaction) => (
+      transaction.type === 'income' ? transaction.amount : -Math.abs(transaction.amount)
+    );
+    const balanceDelta = getBalanceImpact(updatedTransaction) - getBalanceImpact(previousTransaction);
+    const primaryAccount = connectedAccounts[0];
+    const updatedAccount = primaryAccount && balanceDelta !== 0
+      ? {
+        ...primaryAccount,
+        balance: Math.max(0, primaryAccount.balance + balanceDelta),
+        lastSync: 'Agora',
+      }
+      : null;
+    const budgetDelta = updatedTransaction.type === 'expense'
+      ? Math.abs(updatedTransaction.amount) - Math.abs(previousTransaction.amount)
+      : 0;
+    const updatedBudgets = budgetDelta === 0
+      ? []
+      : budgets
+        .filter((budget) => budget.category === updatedTransaction.category)
+        .map((budget) => ({ ...budget, spent: budget.spent + budgetDelta }));
+
+    if (currentUser) {
+      await supabaseService.updateTransaction(currentUser.id, updatedTransaction);
+      if (updatedAccount) await supabaseService.updateAccount(currentUser.id, updatedAccount);
+      for (const budget of updatedBudgets) {
+        await supabaseService.updateBudget(currentUser.id, budget);
+      }
+    }
+
+    setTransactions((previous) => previous.map((transaction) => (
+      transaction.id === updatedTransaction.id ? updatedTransaction : transaction
+    )));
+    if (updatedAccount) {
+      setConnectedAccounts((previous) => previous.map((account) => (
+        account.id === updatedAccount.id ? updatedAccount : account
+      )));
+    }
+    if (updatedBudgets.length > 0) {
+      setBudgets((previous) => previous.map((budget) => (
+        updatedBudgets.find((updatedBudget) => updatedBudget.id === budget.id) ?? budget
+      )));
+    }
+  };
+
   const addCard = (card: Omit<BankCard, 'id'>) => {
     const newCard: BankCard = {
       ...card,
@@ -723,7 +776,8 @@ export const FinologyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const paySubscription = (id: string) => {
     const sub = subscriptions.find(s => s.id === id);
-    if (!sub || sub.isPaidThisMonth) return;
+    const now = new Date();
+    if (!sub || getSubscriptionPaymentForMonth(transactions, sub.serviceName, now.getFullYear(), now.getMonth())) return;
 
     addTransaction({
       title: `Conta recorrente: ${sub.serviceName}`,
@@ -839,6 +893,7 @@ export const FinologyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         authError,
         transactions,
         addTransaction,
+        updateTransaction,
         deleteTransaction,
         cards,
         addCard,
