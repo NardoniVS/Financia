@@ -74,10 +74,12 @@ export const QuickActionModal: React.FC = () => {
     isQuickActionOpen,
     setIsQuickActionOpen,
     addTransaction,
+    addSubscription,
     transactions,
   } = useFinology();
 
   const [activeForm, setActiveForm] = useState<'menu' | 'expense' | 'income'>('menu');
+  const [isRecurring, setIsRecurring] = useState(false);
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(getTodayDateValue);
@@ -91,6 +93,7 @@ export const QuickActionModal: React.FC = () => {
 
   const handleClose = () => {
     setActiveForm('menu');
+    setIsRecurring(false);
     setTitle('');
     setAmount('');
     setDate(getTodayDateValue());
@@ -116,16 +119,29 @@ export const QuickActionModal: React.FC = () => {
 
     const isExpense = activeForm === 'expense';
 
-    addTransaction({
-      title: title || (isExpense ? 'Despesa Avulsa' : 'Receita Avulsa'),
-      subtitle: `Registro manual via TudoOk`,
-      category,
-      amount: isExpense ? -val : val,
-      date: new Date(`${date}T12:00:00`).toISOString(),
-      type: isExpense ? 'expense' : 'income',
-      paymentMethod,
-      status: 'completed',
-    });
+    if (isRecurring && isExpense) {
+      addSubscription({
+        serviceName: title.trim(),
+        category,
+        amount: val,
+        nextBillingDate: date,
+        billingFrequency: 'mensal',
+        status: 'active',
+        brandColor: '#2563eb',
+        isPaidThisMonth: false,
+      });
+    } else {
+      addTransaction({
+        title: title || (isExpense ? 'Despesa Avulsa' : 'Receita Avulsa'),
+        subtitle: `Registro manual via TudoOk`,
+        category,
+        amount: isExpense ? -val : val,
+        date: new Date(`${date}T12:00:00`).toISOString(),
+        type: isExpense ? 'expense' : 'income',
+        paymentMethod,
+        status: 'completed',
+      });
+    }
 
     handleClose();
   };
@@ -164,6 +180,7 @@ export const QuickActionModal: React.FC = () => {
               onClick={() => {
                 setCategory('Alimentação');
                 setPaymentMethod('Conta Corrente');
+                setIsRecurring(false);
                 setActiveForm('expense');
               }}
               className="p-5 rounded-2xl bg-rose-50 border border-rose-100 text-left hover:scale-[1.02] transition-transform cursor-pointer"
@@ -185,6 +202,7 @@ export const QuickActionModal: React.FC = () => {
               onClick={() => {
                 setCategory('Trabalho / Salário');
                 setPaymentMethod('Pix');
+                setIsRecurring(false);
                 setActiveForm('income');
               }}
               className="p-5 rounded-2xl bg-emerald-50 border border-emerald-100 text-left hover:scale-[1.02] transition-transform cursor-pointer"
@@ -262,7 +280,7 @@ export const QuickActionModal: React.FC = () => {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1" htmlFor="transaction-date">
-                Data do lançamento
+                {isRecurring ? 'Próximo vencimento' : 'Data do lançamento'}
               </label>
               <input
                 id="transaction-date"
@@ -273,6 +291,26 @@ export const QuickActionModal: React.FC = () => {
                 className="w-full px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-base font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 sm:text-xs"
               />
             </div>
+
+            {activeForm === 'expense' && (
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={isRecurring}
+                  onChange={(event) => {
+                    setIsRecurring(event.target.checked);
+                    setIsPaymentMenuOpen(false);
+                  }}
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-blue-600"
+                />
+                <span>
+                  <span className="block font-semibold">Cadastrar como conta recorrente mensal</span>
+                  <span className="mt-0.5 block text-slate-500 dark:text-slate-400">
+                    Ficará pendente até você confirmar o pagamento.
+                  </span>
+                </span>
+              </label>
+            )}
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -358,57 +396,59 @@ export const QuickActionModal: React.FC = () => {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {activeForm === 'income' ? 'Forma de recebimento' : 'Forma de pagamento'}
-              </label>
-              <div className="relative">
-                <button
-                  type="button"
-                  aria-haspopup="listbox"
-                  aria-expanded={isPaymentMenuOpen}
-                  onClick={() => {
-                    setIsCategoryMenuOpen(false);
-                    setIsPaymentMenuOpen((open) => !open);
-                  }}
-                  className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-left text-base font-semibold text-slate-900 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 sm:text-xs"
-                >
-                  <span>{paymentMethod}</span>
-                  <ChevronDown className={`h-4 w-4 text-slate-500 transition-transform ${isPaymentMenuOpen ? 'rotate-180' : ''}`} />
-                </button>
-                {isPaymentMenuOpen && (
-                  <div
-                    role="listbox"
-                    aria-label="Formas de pagamento"
-                    className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-1.5 shadow-xl"
+            {!isRecurring && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {activeForm === 'income' ? 'Forma de recebimento' : 'Forma de pagamento'}
+                </label>
+                <div className="relative">
+                  <button
+                    type="button"
+                    aria-haspopup="listbox"
+                    aria-expanded={isPaymentMenuOpen}
+                    onClick={() => {
+                      setIsCategoryMenuOpen(false);
+                      setIsPaymentMenuOpen((open) => !open);
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-left text-base font-semibold text-slate-900 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 sm:text-xs"
                   >
-                    {(activeForm === 'income' ? incomePaymentMethods : expensePaymentMethods).map((option) => {
-                      const isSelected = paymentMethod === option;
+                    <span>{paymentMethod}</span>
+                    <ChevronDown className={`h-4 w-4 text-slate-500 transition-transform ${isPaymentMenuOpen ? 'rotate-180' : ''}`} />
+                  </button>
+                  {isPaymentMenuOpen && (
+                    <div
+                      role="listbox"
+                      aria-label="Formas de pagamento"
+                      className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-1.5 shadow-xl"
+                    >
+                      {(activeForm === 'income' ? incomePaymentMethods : expensePaymentMethods).map((option) => {
+                        const isSelected = paymentMethod === option;
 
-                      return (
-                        <button
-                          key={option}
-                          type="button"
-                          role="option"
-                          aria-selected={isSelected}
-                          onClick={() => {
-                            setPaymentMethod(option);
-                            setIsPaymentMenuOpen(false);
-                          }}
-                          className={`w-full rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition-colors sm:text-xs ${
-                            isSelected
-                              ? 'bg-blue-900/70 text-blue-200'
-                              : 'text-slate-200 hover:bg-slate-800'
-                          }`}
-                        >
-                          {option}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                        return (
+                          <button
+                            key={option}
+                            type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            onClick={() => {
+                              setPaymentMethod(option);
+                              setIsPaymentMenuOpen(false);
+                            }}
+                            className={`w-full rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition-colors sm:text-xs ${
+                              isSelected
+                                ? 'bg-blue-900/70 text-blue-200'
+                                : 'text-slate-200 hover:bg-slate-800'
+                            }`}
+                          >
+                            {option}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="flex items-center gap-2 pt-2">
               <button
@@ -424,7 +464,7 @@ export const QuickActionModal: React.FC = () => {
                   activeForm === 'expense' ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'
                 }`}
               >
-                Confirmar Lançamento
+                {isRecurring ? 'Cadastrar Conta Recorrente' : 'Confirmar Lançamento'}
               </button>
             </div>
           </form>
