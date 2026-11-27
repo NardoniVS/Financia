@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useMemo } from '
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import { getAuthRedirectUrl, getSupabase, supabase } from '../lib/supabase';
 import { supabaseService } from '../services/supabaseService';
-import { getSubscriptionPaymentForMonth } from '../utils/subscriptions';
+import { getSubscriptionPaymentForMonth, isFixedTransaction } from '../utils/subscriptions';
 import {
   Transaction,
   BankCard,
@@ -86,6 +86,7 @@ interface FinologyContextType {
   // Subscriptions
   subscriptions: Subscription[];
   addSubscription: (subscription: Omit<Subscription, 'id'>) => void;
+  updateSubscription: (subscription: Subscription) => Promise<void>;
   deleteSubscription: (id: string) => void;
   paySubscription: (id: string) => void;
 
@@ -767,6 +768,44 @@ export const FinologyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
+  const updateSubscription = async (updatedSubscription: Subscription) => {
+    const previousSubscription = subscriptions.find(({ id }) => id === updatedSubscription.id);
+    if (!previousSubscription) throw new Error('Esta conta recorrente não foi encontrada.');
+
+    const renamedPayments = previousSubscription.serviceName === updatedSubscription.serviceName
+      ? []
+      : transactions.flatMap((transaction) => {
+        if (!isFixedTransaction(transaction)) return [];
+
+        if (transaction.title === `Conta recorrente: ${previousSubscription.serviceName}`) {
+          return [{ ...transaction, title: `Conta recorrente: ${updatedSubscription.serviceName}` }];
+        }
+        if (transaction.title === `Assinatura: ${previousSubscription.serviceName}`) {
+          return [{ ...transaction, title: `Assinatura: ${updatedSubscription.serviceName}` }];
+        }
+        return [];
+      });
+
+    if (currentUser) {
+      await Promise.all([
+        supabaseService.updateSubscription(currentUser.id, updatedSubscription),
+        ...renamedPayments.map((transaction) =>
+          supabaseService.updateTransaction(currentUser.id, transaction)
+        ),
+      ]);
+    }
+
+    setSubscriptions((previous) => previous.map((subscription) => (
+      subscription.id === updatedSubscription.id ? updatedSubscription : subscription
+    )));
+    if (renamedPayments.length > 0) {
+      const updatedPaymentsById = new Map(renamedPayments.map((transaction) => [transaction.id, transaction]));
+      setTransactions((previous) => previous.map((transaction) => (
+        updatedPaymentsById.get(transaction.id) ?? transaction
+      )));
+    }
+  };
+
   const deleteSubscription = (id: string) => {
     setSubscriptions(prev => prev.filter(subscription => subscription.id !== id));
     if (currentUser) {
@@ -907,6 +946,7 @@ export const FinologyProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         updateBudgetLimit,
         subscriptions,
         addSubscription,
+        updateSubscription,
         deleteSubscription,
         paySubscription,
         assets,

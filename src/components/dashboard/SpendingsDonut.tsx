@@ -2,10 +2,12 @@ import React, { useState } from 'react';
 import { CalendarDays } from 'lucide-react';
 import { useFinology } from '../../context/FinologyContext';
 import { formatCurrency } from '../../utils/formatters';
+import { getSubscriptionDueDateForMonth, getSubscriptionPaymentForMonth } from '../../utils/subscriptions';
 
 interface SpendingCategory {
   category: string;
   amount: number;
+  forecastAmount: number;
   color: string;
   percent: number;
 }
@@ -37,37 +39,92 @@ const getCurrentMonthValue = () => {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 };
 
+const parseTransactionDate = (value: string) => (
+  /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00`) : new Date(value)
+);
+
+const isAfterToday = (value: string) => {
+  const date = parseTransactionDate(value);
+  if (!Number.isFinite(date.getTime())) return false;
+  const today = new Date();
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate())
+    > new Date(today.getFullYear(), today.getMonth(), today.getDate());
+};
+
 export const SpendingsDonut: React.FC = () => {
-  const { transactions, privacyMode } = useFinology();
+  const { transactions, subscriptions, privacyMode } = useFinology();
   const [hoveredCategory, setHoveredCategory] = useState<string | null>(null);
   const [selectedMonthValue, setSelectedMonthValue] = useState(getCurrentMonthValue);
   const [year, month] = selectedMonthValue.split('-').map(Number);
   const selectedMonth = new Date(year, month - 1, 1);
   const nextMonth = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth() + 1, 1);
+  const now = new Date();
+  const isCurrentMonth = selectedMonth.getFullYear() === now.getFullYear()
+    && selectedMonth.getMonth() === now.getMonth();
   const monthLabel = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(selectedMonth);
 
-  const expenseTransactions = transactions.filter((transaction) => {
-    if (transaction.type !== 'expense') return false;
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(transaction.date)
-      ? new Date(`${transaction.date}T00:00:00`)
-      : new Date(transaction.date);
-    return Number.isFinite(date.getTime()) && date >= selectedMonth && date < nextMonth;
+  const transactionExpenseEntries = transactions.flatMap((transaction) => {
+    if (transaction.type !== 'expense') return [];
+    const date = parseTransactionDate(transaction.date);
+    if (!Number.isFinite(date.getTime())) return [];
+    const isInSelectedMonth = date >= selectedMonth && date < nextMonth;
+    const isForecast = transaction.status === 'pending' || isAfterToday(transaction.date);
+    if (!isInSelectedMonth && !(isCurrentMonth && isAfterToday(transaction.date))) return [];
+    return [{ category: transaction.category, amount: Math.abs(transaction.amount), isForecast }];
   });
-  const totalExpense = expenseTransactions.reduce((acc, t) => acc + Math.abs(t.amount), 0);
 
-  const categoryTotals = new Map<string, number>();
-  expenseTransactions.forEach((transaction) => {
-    categoryTotals.set(
-      transaction.category,
-      (categoryTotals.get(transaction.category) ?? 0) + Math.abs(transaction.amount),
+  const subscriptionExpenseEntries = subscriptions.flatMap((subscription) => {
+    if (subscription.status !== 'active') return [];
+    const selectedMonthDueDate = getSubscriptionDueDateForMonth(
+      subscription,
+      selectedMonth.getFullYear(),
+      selectedMonth.getMonth()
     );
+    const [firstDueYear, firstDueMonth] = subscription.nextBillingDate.slice(0, 7).split('-').map(Number);
+    const firstDueDate = firstDueMonth
+      ? getSubscriptionDueDateForMonth(subscription, firstDueYear, firstDueMonth - 1)
+      : null;
+    const dueDate = selectedMonthDueDate ?? (
+      isCurrentMonth && firstDueDate && isAfterToday(firstDueDate)
+        ? firstDueDate
+        : null
+    );
+    const dueDateValue = dueDate ? new Date(dueDate) : null;
+    if (
+      !dueDate
+      || !dueDateValue
+      || !Number.isFinite(dueDateValue.getTime())
+      || getSubscriptionPaymentForMonth(
+        transactions,
+        subscription.serviceName,
+        dueDateValue.getFullYear(),
+        dueDateValue.getMonth()
+      )
+    ) return [];
+
+    return [{ category: subscription.category, amount: Math.abs(subscription.amount), isForecast: true }];
   });
 
-  const categories: SpendingCategory[] = Array.from(categoryTotals, ([category, amount]) => ({
+  const expenseEntries = [...transactionExpenseEntries, ...subscriptionExpenseEntries];
+  const totalExpense = expenseEntries.reduce((total, entry) => total + entry.amount, 0);
+  const forecastEntries = expenseEntries.filter((entry) => entry.isForecast);
+  const totalForecast = forecastEntries.reduce((total, entry) => total + entry.amount, 0);
+  const actualCount = expenseEntries.length - forecastEntries.length;
+
+  const categoryTotals = new Map<string, { amount: number; forecastAmount: number }>();
+  expenseEntries.forEach((entry) => {
+    const totals = categoryTotals.get(entry.category) ?? { amount: 0, forecastAmount: 0 };
+    totals.amount += entry.amount;
+    if (entry.isForecast) totals.forecastAmount += entry.amount;
+    categoryTotals.set(entry.category, totals);
+  });
+
+  const categories: SpendingCategory[] = Array.from(categoryTotals, ([category, totals]) => ({
     category,
-    amount,
+    amount: totals.amount,
+    forecastAmount: totals.forecastAmount,
     color: getCategoryColor(category),
-    percent: totalExpense > 0 ? (amount / totalExpense) * 100 : 0,
+    percent: totalExpense > 0 ? (totals.amount / totalExpense) * 100 : 0,
   })).sort((a, b) => b.amount - a.amount);
 
   // SVG Donut calculation
@@ -87,7 +144,9 @@ export const SpendingsDonut: React.FC = () => {
             Gastos por Categoria
           </h2>
           <span className="text-xs text-slate-400 dark:text-slate-500">
-            Gastos de {monthLabel}
+            {isCurrentMonth
+              ? `Gastos de ${monthLabel} e previsões futuras`
+              : `Gastos de ${monthLabel} e previsões`}
           </span>
         </div>
         <div className="relative h-11 w-11 shrink-0 rounded-xl bg-slate-100 text-slate-600 focus-within:ring-2 focus-within:ring-blue-500 dark:bg-slate-800 dark:text-slate-300">
@@ -151,7 +210,7 @@ export const SpendingsDonut: React.FC = () => {
           {/* Center Text inside Donut */}
           <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
             <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">
-              {hoveredCategory || 'Total Gasto'}
+              {hoveredCategory || (totalForecast > 0 ? 'Total + previsto' : 'Total Gasto')}
             </span>
             <span className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white tabular-nums">
               {privacyMode
@@ -163,7 +222,7 @@ export const SpendingsDonut: React.FC = () => {
                   )}
             </span>
             <span className="text-[10px] text-slate-400">
-              {expenseTransactions.length} transações
+              {actualCount} realizados · {forecastEntries.length} previstos
             </span>
           </div>
         </div>
@@ -172,7 +231,7 @@ export const SpendingsDonut: React.FC = () => {
         <div className="min-w-0 flex-1 w-full space-y-2">
           {categories.length === 0 && (
             <p className="py-4 text-center text-xs text-slate-400 dark:text-slate-500">
-              Nenhuma despesa neste mês.
+              Nenhuma despesa ou previsão neste mês.
             </p>
           )}
           {categories.map((cat) => (
@@ -197,9 +256,16 @@ export const SpendingsDonut: React.FC = () => {
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <span className="text-slate-400 font-mono text-[11px]">{Math.round(cat.percent)}%</span>
-                <span className="font-bold text-slate-900 dark:text-white tabular-nums">
-                  {privacyMode ? '•••' : formatCurrency(cat.amount)}
-                </span>
+                <div className="text-right">
+                  <span className="block font-bold text-slate-900 dark:text-white tabular-nums">
+                    {privacyMode ? '•••' : formatCurrency(cat.amount)}
+                  </span>
+                  {cat.forecastAmount > 0 && (
+                    <span className="block text-[10px] text-blue-600 dark:text-blue-400">
+                      {privacyMode ? '••• previsto' : `${formatCurrency(cat.forecastAmount)} previsto`}
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
           ))}

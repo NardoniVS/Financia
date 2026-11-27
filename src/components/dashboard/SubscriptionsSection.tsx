@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, Calendar, CheckCircle, CreditCard, Plus, Trash2, X } from 'lucide-react';
+import { Bell, Calendar, CheckCircle, CreditCard, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useFinology } from '../../context/FinologyContext';
 import { formatCurrency, formatDateShort } from '../../utils/formatters';
 import { disableWebPushNotifications, enableWebPushNotifications, hasActiveWebPushSubscription, webPushSupported } from '../../services/webPushService';
 import { getSubscriptionPaymentForMonth } from '../../utils/subscriptions';
+import type { Subscription } from '../../types/finology';
 
 const categories = ['Moradia', 'Serviços & Assinaturas', 'Educação', 'Saúde', 'Lazer & Compras', 'Outros'];
 
@@ -18,13 +19,25 @@ const getDefaultBillingDate = () => {
 };
 
 export const SubscriptionsSection: React.FC = () => {
-  const { subscriptions, transactions, addSubscription, deleteSubscription, paySubscription, privacyMode } = useFinology();
+  const {
+    subscriptions,
+    transactions,
+    addSubscription,
+    updateSubscription,
+    deleteSubscription,
+    paySubscription,
+    privacyMode,
+  } = useFinology();
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [editingSubscription, setEditingSubscription] = useState<Subscription | null>(null);
   const [serviceName, setServiceName] = useState('');
   const [category, setCategory] = useState(categories[0]);
   const [amount, setAmount] = useState('');
   const [nextBillingDate, setNextBillingDate] = useState(getDefaultBillingDate);
+  const [billingFrequency, setBillingFrequency] = useState<Subscription['billingFrequency']>('mensal');
   const [brandColor, setBrandColor] = useState('#2563eb');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushLoading, setPushLoading] = useState(false);
   const [pushMessage, setPushMessage] = useState('');
@@ -73,30 +86,71 @@ export const SubscriptionsSection: React.FC = () => {
     setCategory(categories[0]);
     setAmount('');
     setNextBillingDate(getDefaultBillingDate());
+    setBillingFrequency('mensal');
     setBrandColor('#2563eb');
+    setFormError(null);
   };
 
   const closeForm = () => {
+    if (isSaving) return;
     setIsAddOpen(false);
+    setEditingSubscription(null);
     resetForm();
   };
 
-  const handleAddSubscription = (event: React.FormEvent<HTMLFormElement>) => {
+  const openEditForm = (subscription: Subscription) => {
+    setEditingSubscription(subscription);
+    setServiceName(subscription.serviceName);
+    setCategory(subscription.category);
+    setAmount(String(subscription.amount));
+    setNextBillingDate(subscription.nextBillingDate.slice(0, 10));
+    setBillingFrequency(subscription.billingFrequency);
+    setBrandColor(subscription.brandColor);
+    setFormError(null);
+    setIsAddOpen(true);
+  };
+
+  const handleSaveSubscription = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const parsedAmount = Number(amount);
-    if (!serviceName.trim() || !Number.isFinite(parsedAmount) || parsedAmount <= 0) return;
+    if (!serviceName.trim() || !Number.isFinite(parsedAmount) || parsedAmount <= 0 || !nextBillingDate) {
+      setFormError('Confira o nome, o valor e a data de vencimento.');
+      return;
+    }
 
-    addSubscription({
-      serviceName: serviceName.trim(),
-      category,
-      amount: parsedAmount,
-      nextBillingDate,
-      billingFrequency: 'mensal',
-      status: 'active',
-      brandColor,
-      isPaidThisMonth: false,
-    });
-    closeForm();
+    setFormError(null);
+    setIsSaving(true);
+    try {
+      if (editingSubscription) {
+        await updateSubscription({
+          ...editingSubscription,
+          serviceName: serviceName.trim(),
+          category,
+          amount: parsedAmount,
+          nextBillingDate,
+          billingFrequency,
+          brandColor,
+        });
+      } else {
+        addSubscription({
+          serviceName: serviceName.trim(),
+          category,
+          amount: parsedAmount,
+          nextBillingDate,
+          billingFrequency: 'mensal',
+          status: 'active',
+          brandColor,
+          isPaidThisMonth: false,
+        });
+      }
+      setIsSaving(false);
+      setIsAddOpen(false);
+      setEditingSubscription(null);
+      resetForm();
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Não foi possível salvar a conta recorrente.');
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -191,19 +245,30 @@ export const SubscriptionsSection: React.FC = () => {
                     <span>Pagar {privacyMode ? '' : formatCurrency(subscription.amount)}</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (window.confirm(`Remover a conta recorrente ${subscription.serviceName}?`)) {
-                      deleteSubscription(subscription.id);
-                    }
-                  }}
-                  className="mt-2 inline-flex min-h-9 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-semibold text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30 dark:hover:text-rose-400"
-                  aria-label={`Remover conta recorrente ${subscription.serviceName}`}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Remover
-                </button>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openEditForm(subscription)}
+                    className="inline-flex min-h-9 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-semibold text-slate-500 transition-colors hover:bg-blue-50 hover:text-blue-600 dark:text-slate-400 dark:hover:bg-blue-950/30 dark:hover:text-blue-400"
+                    aria-label={`Editar conta recorrente ${subscription.serviceName}`}
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Editar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm(`Remover a conta recorrente ${subscription.serviceName}?`)) {
+                        deleteSubscription(subscription.id);
+                      }
+                    }}
+                    className="inline-flex min-h-9 items-center justify-center gap-1 rounded-xl px-2 text-[11px] font-semibold text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30 dark:hover:text-rose-400"
+                    aria-label={`Remover conta recorrente ${subscription.serviceName}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Remover
+                  </button>
+                </div>
               </article>
             ))}
           </div>
@@ -214,7 +279,7 @@ export const SubscriptionsSection: React.FC = () => {
         <div
           role="dialog"
           aria-modal="true"
-          aria-labelledby="add-subscription-title"
+          aria-labelledby="subscription-form-title"
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 backdrop-blur-sm sm:items-center sm:p-4"
           onClick={closeForm}
         >
@@ -223,12 +288,13 @@ export const SubscriptionsSection: React.FC = () => {
             onClick={(event) => event.stopPropagation()}
           >
             <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
-              <h2 id="add-subscription-title" className="text-base font-bold text-slate-900 dark:text-white">
-                Cadastrar conta recorrente
+              <h2 id="subscription-form-title" className="text-base font-bold text-slate-900 dark:text-white">
+                {editingSubscription ? 'Editar conta recorrente' : 'Cadastrar conta recorrente'}
               </h2>
               <button
                 type="button"
                 onClick={closeForm}
+                disabled={isSaving}
                 aria-label="Fechar cadastro"
                 className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300"
               >
@@ -236,7 +302,7 @@ export const SubscriptionsSection: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleAddSubscription} className="space-y-3">
+            <form onSubmit={handleSaveSubscription} className="space-y-3">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Nome do serviço
                 <input
@@ -268,9 +334,24 @@ export const SubscriptionsSection: React.FC = () => {
                 </label>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Frequência
-                  <span className="mt-1.5 flex min-h-11 items-center rounded-xl border border-slate-200 bg-slate-100 px-3 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                    Mensal (valor fixo)
-                  </span>
+                  {editingSubscription ? (
+                    <select
+                      value={billingFrequency}
+                      onChange={(event) => {
+                        if (event.target.value === 'mensal' || event.target.value === 'anual') {
+                          setBillingFrequency(event.target.value);
+                        }
+                      }}
+                      className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    >
+                      <option value="mensal">Mensal</option>
+                      <option value="anual">Anual</option>
+                    </select>
+                  ) : (
+                    <span className="mt-1.5 flex min-h-11 items-center rounded-xl border border-slate-200 bg-slate-100 px-3 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                      Mensal (valor fixo)
+                    </span>
+                  )}
                 </label>
               </div>
 
@@ -282,7 +363,10 @@ export const SubscriptionsSection: React.FC = () => {
                     onChange={(event) => setCategory(event.target.value)}
                     className="mt-1.5 min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                   >
-                    {categories.map((item) => <option key={item} value={item}>{item}</option>)}
+                    {Array.from(new Set([
+                      ...categories,
+                      ...(editingSubscription ? [editingSubscription.category] : []),
+                    ])).map((item) => <option key={item} value={item}>{item}</option>)}
                   </select>
                 </label>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -303,24 +387,32 @@ export const SubscriptionsSection: React.FC = () => {
                   type="color"
                   value={brandColor}
                   onChange={(event) => setBrandColor(event.target.value)}
-                  aria-label="Cor da assinatura"
+                  aria-label="Cor da conta recorrente"
                   className="h-10 w-12 cursor-pointer rounded-lg border-0 bg-transparent p-0"
                 />
               </label>
+
+              {formError && (
+                <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                  {formError}
+                </p>
+              )}
 
               <div className="flex gap-2 pt-2">
                 <button
                   type="button"
                   onClick={closeForm}
+                  disabled={isSaving}
                   className="min-h-11 flex-1 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="min-h-11 flex-1 rounded-xl bg-blue-600 text-xs font-bold text-white transition-colors hover:bg-blue-700"
+                  disabled={isSaving}
+                  className="min-h-11 flex-1 rounded-xl bg-blue-600 text-xs font-bold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Salvar conta
+                  {isSaving ? 'Salvando...' : editingSubscription ? 'Salvar alterações' : 'Salvar conta'}
                 </button>
               </div>
             </form>
